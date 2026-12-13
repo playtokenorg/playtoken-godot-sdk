@@ -6,7 +6,7 @@ from zipfile import ZIP_DEFLATED, ZipFile, ZipInfo
 
 
 VERSION_SOURCES = {
-    "godot": Path("addons/playearn/playearn.gd"),
+    "godot": Path("addons/playtoken/playtoken.gd"),
     "roblox": Path("src/Capture.luau"),
 }
 
@@ -20,7 +20,7 @@ def model_item(class_name, name, value_type, property_name, value, referent):
 
 
 def pack_godot(package, artifact, license_file):
-    files = [VERSION_SOURCES["godot"], Path("addons/playearn/http.gd"), Path("README.md")]
+    files = [VERSION_SOURCES["godot"], Path("addons/playtoken/http.gd"), Path("README.md")]
     if license_file.is_file():
         files.append(Path("LICENSE.md"))
     with ZipFile(artifact, "w", compression=ZIP_DEFLATED) as archive:
@@ -35,7 +35,7 @@ def pack_roblox(package, artifact, license_file):
     model = ElementTree.Element("roblox", {"version": "4"})
     entry = (package / "src/init.luau").read_text(encoding="utf-8")
     capture = (package / VERSION_SOURCES["roblox"]).read_text(encoding="utf-8")
-    sdk = model_item("ModuleScript", "PlayEarn", "ProtectedString", "Source", entry, "RBX0")
+    sdk = model_item("ModuleScript", "PlayToken", "ProtectedString", "Source", entry, "RBX0")
     sdk.append(model_item("ModuleScript", "Capture", "ProtectedString", "Source", capture, "RBX1"))
     if license_file.is_file():
         license_text = license_file.read_text(encoding="utf-8")
@@ -75,10 +75,10 @@ def main():
     output = args.output or package / "dist"
     output.mkdir(parents=True, exist_ok=True)
     if engine == "godot":
-        artifact = output / f"playearn-godot{suffix}.zip"
+        artifact = output / f"playtoken-godot{suffix}.zip"
         pack_godot(package, artifact, license_file)
     else:
-        artifact = output / f"PlayEarn{suffix}.rbxmx"
+        artifact = output / f"PlayToken{suffix}.rbxmx"
         pack_roblox(package, artifact, license_file)
     print(artifact)
 

@@ -1,7 +1,7 @@
 extends Node
 
 const Transport := preload("http.gd")
-const VERSION := "0.1.0"
+const VERSION := "0.2.0"
 const DEFAULT_API := "https://api.playtoken.io"
 const MAX_BATCH := 50
 const MAX_QUEUE := 500
@@ -50,7 +50,7 @@ func start(options: Dictionary) -> Dictionary:
 	var key := str(options.get("publishable_key", ""))
 	var mode := str(options.get("mode", "linked"))
 	var url := str(options.get("api_base_url", DEFAULT_API)).strip_edges().trim_suffix("/")
-	if not key.begins_with("pe_pk_") or key.contains("\n") or key.contains("\r") or (mode == "capture" and not key.begins_with("pe_pk_test_")):
+	if not key.begins_with("pt_pk_") or key.contains("\n") or key.contains("\r") or (mode == "capture" and not key.begins_with("pt_pk_test_")):
 		return _error("invalid_key")
 	if not mode in ["linked", "capture", "legacy"]:
 		return _error("invalid_mode")
@@ -91,7 +91,7 @@ func begin_sign_in() -> Dictionary:
 		return _error("invalid_session_state")
 	_control = true
 	var generation := _generation
-	var response := await _send("/v1/sdk/sign-in", generation, {"PlayEarn-Key": _key}, null, {}, "POST", 1)
+	var response := await _send("/v1/sdk/sign-in", generation, {"PlayToken-Key": _key}, null, {}, "POST", 1)
 	if generation != _generation:
 		return _error("invalid_session_state")
 	_control = false
@@ -176,7 +176,7 @@ func start_test_capture(code: String) -> Dictionary:
 		return _error("invalid_code")
 	_control = true
 	var generation := _generation
-	var response := await _send("/v1/sdk/capture/pair", generation, {"PlayEarn-Key": _key}, {"code": code}, {}, "POST", 1)
+	var response := await _send("/v1/sdk/capture/pair", generation, {"PlayToken-Key": _key}, {"code": code}, {}, "POST", 1)
 	if generation != _generation:
 		return _error("invalid_session_state")
 	_control = false
@@ -370,7 +370,7 @@ func _refresh_session(generation: int) -> Dictionary:
 	return response
 
 func _guest(generation: int) -> Dictionary:
-	var response := await _send("/v1/sdk/players/guest", generation, {"PlayEarn-Key": _key}, null, {}, "POST", 1)
+	var response := await _send("/v1/sdk/players/guest", generation, {"PlayToken-Key": _key}, null, {}, "POST", 1)
 	if response.ok and not _set_session(response.value, true):
 		return _error("invalid_response")
 	return response if not response.ok else {"ok": true}
@@ -399,10 +399,10 @@ func _send(path: String, generation: int, extra: Dictionary, body: Variant, deli
 			return _error("disabled")
 		delivery.attempts += 1
 		var headers := {
-			"PlayEarn-Client": _client,
-			"PlayEarn-Request-Id": delivery.id,
-			"PlayEarn-Attempt": str(delivery.attempts),
-			"PlayEarn-Sent-At": Time.get_datetime_string_from_system(true) + "Z",
+			"PlayToken-Client": _client,
+			"PlayToken-Request-Id": delivery.id,
+			"PlayToken-Attempt": str(delivery.attempts),
+			"PlayToken-Sent-At": Time.get_datetime_string_from_system(true) + "Z",
 			"traceparent": _http.traceparent(),
 		}
 		headers.merge(extra)
@@ -464,7 +464,7 @@ func _save_path() -> String:
 	return _save_prefix() + player_id().sha256_text() + ".bin"
 
 func _save_prefix() -> String:
-	return _queue_directory.path_join("playearn-%s-" % (_base_url + "|" + _key).sha256_text())
+	return _queue_directory.path_join("playtoken-%s-" % (_base_url + "|" + _key).sha256_text())
 
 func _save() -> void:
 	_save_scheduled = false
@@ -540,7 +540,7 @@ func _erase_all_saves() -> void:
 
 func _log(message: String) -> void:
 	if _debug:
-		print("PlayEarn: ", message)
+		print("PlayToken: ", message)
 
 static func _json_value(value: Variant, depth: int) -> bool:
 	if depth > MAX_PROPERTY_DEPTH:

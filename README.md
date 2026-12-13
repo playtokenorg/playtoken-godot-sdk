@@ -2,9 +2,9 @@
 
 The PlayToken Godot 4.7 addon is available under the MIT license. Use the [latest GitHub release](https://github.com/playtokenorg/playtoken-godot-sdk/releases/latest) to download the versioned ZIP and checksum.
 
-1. Extract `addons/playearn/` into your Godot project.
-2. In **Project > Project Settings > Globals > Autoload**, add `res://addons/playearn/playearn.gd` as `PlayEarn`. You can also instantiate the script and add it to the scene tree.
-3. To upgrade, replace `addons/playearn/` with the folder from the new release and test your game.
+1. Extract `addons/playtoken/` into your Godot project.
+2. In **Project > Project Settings > Globals > Autoload**, add `res://addons/playtoken/playtoken.gd` as `PlayToken`. You can also instantiate the script and add it to the scene tree.
+3. To upgrade, replace `addons/playtoken/` with the folder from the new release and test your game.
 
 Use the API origin and channel publishable key supplied for your game. Start with a Points Test channel. For Android exports, enable the `INTERNET` permission. Verify each exported target separately.
 
@@ -13,27 +13,27 @@ Use the API origin and channel publishable key supplied for your game. Start wit
 Start a Test Capture in the PlayToken creator dashboard. Pass its one-use code to your debug setup.
 
 ```gdscript
-func pair_playearn(code: String) -> Dictionary:
-	var started := await PlayEarn.start({
+func pair_playtoken(code: String) -> Dictionary:
+	var started := await PlayToken.start({
 		"api_base_url": "https://api.example.com",
-		"publishable_key": "pe_pk_test_REPLACE_ME",
+		"publishable_key": "pt_pk_test_REPLACE_ME",
 		"mode": "capture",
 	})
 	if not started.ok:
 		return started
-	return await PlayEarn.start_test_capture(code)
+	return await PlayToken.start_test_capture(code)
 
 func on_target_hit() -> void:
-	PlayEarn.track("target.hit", {"zone": "bullseye"})
+	PlayToken.track("target.hit", {"zone": "bullseye"})
 ```
 
-Call `await PlayEarn.flush()` to see ordered acknowledgements. Open the paired run in the creator dashboard to inspect the event and preview quest matches. `stop_test_capture()` clears the local pairing and its memory-only events. Stop the run in the dashboard to revoke its capture token. Capture has no effect on player balances.
+Call `await PlayToken.flush()` to see ordered acknowledgements. Open the paired run in the creator dashboard to inspect the event and preview quest matches. `stop_test_capture()` clears the local pairing and its memory-only events. Stop the run in the dashboard to revoke its capture token. Capture has no effect on player balances.
 
 ## Link players and read rewards
 
-Start a fresh client in `linked` mode. From your sign-in UI, call `await PlayEarn.begin_sign_in()`. Display its `value.code` and `value.verificationUrl`. After showing those details, call `await PlayEarn.complete_sign_in()` to poll until approval, decline or expiry. Use `cancel_sign_in()` when the player closes the prompt.
+Start a fresh client in `linked` mode. From your sign-in UI, call `await PlayToken.begin_sign_in()`. Display its `value.code` and `value.verificationUrl`. After showing those details, call `await PlayToken.complete_sign_in()` to poll until approval, decline or expiry. Use `cancel_sign_in()` when the player closes the prompt.
 
-After approval, `await PlayEarn.rewards()` returns the balance. Keep amounts as strings. `await PlayEarn.spend_points(amount, idempotency_key, reason)` debits Points. Reuse the purchase key if you retry. `await PlayEarn.portal_link()` returns the hosted portal destination. Call `await PlayEarn.sign_out()` to clear the current player and revoke the session. Flush first if you want to send pending events before signing out.
+After approval, `await PlayToken.rewards()` returns the balance. Keep amounts as strings. `await PlayToken.spend_points(amount, idempotency_key, reason)` debits Points. Reuse the purchase key if you retry. `await PlayToken.portal_link()` returns the hosted portal destination. Call `await PlayToken.sign_out()` to clear the current player and revoke the session. Flush first if you want to send pending events before signing out.
 
 Client events use trust level 1. A funded Coin quest requires gameplay verified and submitted by your own trusted game backend.
 

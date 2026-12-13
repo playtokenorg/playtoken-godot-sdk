@@ -55,7 +55,7 @@ jobs:
           [application]
           config/name="PlayToken SDK install check"
           [autoload]
-          PlayEarn="*res://addons/playearn/playearn.gd"
+          PlayToken="*res://addons/playtoken/playtoken.gd"
           [rendering]
           renderer/rendering_method="gl_compatibility"
           EOF
@@ -66,12 +66,12 @@ jobs:
               check_addon.call_deferred()
 
           func check_addon() -> void:
-              var addon := root.get_node_or_null("PlayEarn")
+              var addon := root.get_node_or_null("PlayToken")
               if addon == null or not addon.has_method("start_test_capture"):
-                  push_error("PlayEarn Autoload did not load")
+                  push_error("PlayToken Autoload did not load")
                   quit(1)
                   return
-              var transport := preload("res://addons/playearn/http.gd").new()
+              var transport := preload("res://addons/playtoken/http.gd").new()
               root.add_child(transport)
               await process_frame
               var started := Time.get_ticks_usec()
@@ -100,7 +100,7 @@ jobs:
 
           local models = roblox.deserializeModel(fs.readFile(assert(process.env.ARTIFACT)))
           local model = assert(models[1])
-          assert(#models == 1 and model.Name == "PlayEarn" and model.ClassName == "ModuleScript")
+          assert(#models == 1 and model.Name == "PlayToken" and model.ClassName == "ModuleScript")
           assert(model.Capture.ClassName == "ModuleScript")
           assert(model.License.ClassName == "StringValue" and #model.License.Value > 0)
           assert(#luau.compile(model.Source) > 0 and #luau.compile(model.Capture.Source) > 0)
