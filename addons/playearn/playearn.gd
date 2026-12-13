@@ -2,7 +2,7 @@ extends Node
 
 const Transport := preload("http.gd")
 const VERSION := "0.1.0"
-const DEFAULT_API := "https://api.playearn.dev"
+const DEFAULT_API := "https://api.playtoken.io"
 const MAX_BATCH := 50
 const MAX_QUEUE := 500
 const MAX_NAME_LENGTH := 100

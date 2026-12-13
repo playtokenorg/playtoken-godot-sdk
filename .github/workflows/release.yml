@@ -53,7 +53,7 @@ jobs:
           cat > .temp/godot/project.godot <<'EOF'
           config_version=5
           [application]
-          config/name="Play.Earn SDK install check"
+          config/name="PlayToken SDK install check"
           [autoload]
           PlayEarn="*res://addons/playearn/playearn.gd"
           [rendering]

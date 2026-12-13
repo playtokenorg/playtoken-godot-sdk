@@ -1,6 +1,6 @@
-# Play.Earn for Godot
+# PlayToken for Godot
 
-The Play.Earn Godot 4.7 addon is available under the MIT license. Use the [latest GitHub release](https://github.com/piksi-world/playearn-godot-sdk/releases/latest) to download the versioned ZIP and checksum.
+The PlayToken Godot 4.7 addon is available under the MIT license. Use the [latest GitHub release](https://github.com/playtokenorg/playtoken-godot-sdk/releases/latest) to download the versioned ZIP and checksum.
 
 1. Extract `addons/playearn/` into your Godot project.
 2. In **Project > Project Settings > Globals > Autoload**, add `res://addons/playearn/playearn.gd` as `PlayEarn`. You can also instantiate the script and add it to the scene tree.
@@ -10,7 +10,7 @@ Use the API origin and channel publishable key supplied for your game. Start wit
 
 ## Capture a gameplay event
 
-Start a Test Capture in the Play.Earn creator dashboard. Pass its one-use code to your debug setup.
+Start a Test Capture in the PlayToken creator dashboard. Pass its one-use code to your debug setup.
 
 ```gdscript
 func pair_playearn(code: String) -> Dictionary:
@@ -41,7 +41,7 @@ Client events use trust level 1. A funded Coin quest requires gameplay verified 
 
 | Option | Default |
 | --- | --- |
-| `api_base_url` | `https://api.playearn.dev` placeholder. Supply your assigned HTTPS origin. Plain HTTP is limited to an explicit localhost or 127.0.0.1 port. |
+| `api_base_url` | `https://api.playtoken.io` placeholder. Supply your assigned HTTPS origin. Plain HTTP is limited to an explicit localhost or 127.0.0.1 port. |
 | `mode` | `linked`. Use `capture` for Test Capture. `legacy` is for local guest fixtures. |
 | `flush_at` | 20 events, configurable from 1 to 50. |
 | `flush_interval` | 10 seconds, minimum 0.1 seconds. |
