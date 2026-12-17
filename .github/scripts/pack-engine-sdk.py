@@ -20,7 +20,9 @@ def model_item(class_name, name, value_type, property_name, value, referent):
 
 
 def pack_godot(package, artifact, license_file):
-    files = [VERSION_SOURCES["godot"], Path("addons/playtoken/http.gd"), Path("README.md")]
+    addon = package / "addons/playtoken"
+    files = [path.relative_to(package) for path in addon.rglob("*") if path.suffix in {".gd", ".cfg"}]
+    files.append(Path("README.md"))
     if license_file.is_file():
         files.append(Path("LICENSE.md"))
     with ZipFile(artifact, "w", compression=ZIP_DEFLATED) as archive:
@@ -31,17 +33,41 @@ def pack_godot(package, artifact, license_file):
             archive.writestr(entry, (package / path).read_bytes(), ZIP_DEFLATED, 9)
 
 
-def pack_roblox(package, artifact, license_file):
-    model = ElementTree.Element("roblox", {"version": "4"})
-    entry = (package / "src/init.luau").read_text(encoding="utf-8")
-    capture = (package / VERSION_SOURCES["roblox"]).read_text(encoding="utf-8")
-    sdk = model_item("ModuleScript", "PlayToken", "ProtectedString", "Source", entry, "RBX0")
-    sdk.append(model_item("ModuleScript", "Capture", "ProtectedString", "Source", capture, "RBX1"))
+def script_item(package, class_name, name, path, referent, disabled=False):
+    source = (package / path).read_text(encoding="utf-8") if path else "return {}\n"
+    item = model_item(class_name, name, "ProtectedString", "Source", source, referent)
+    if disabled:
+        ElementTree.SubElement(item.find("Properties"), "bool", {"name": "Disabled"}).text = "true"
+    return item
+
+
+def roblox_sdk(package, license_file):
+    sdk = script_item(package, "ModuleScript", "PlayToken", "src/init.luau", "RBX0")
+    sdk.append(script_item(package, "ModuleScript", "Capture", VERSION_SOURCES["roblox"], "RBX1"))
     if license_file.is_file():
         license_text = license_file.read_text(encoding="utf-8")
         sdk.append(model_item("StringValue", "License", "string", "Value", license_text, "RBX2"))
-    model.append(sdk)
+    return sdk
+
+
+def write_model(item, artifact):
+    model = ElementTree.Element("roblox", {"version": "4"})
+    model.append(item)
     ElementTree.ElementTree(model).write(artifact, encoding="utf-8", xml_declaration=False)
+
+
+def pack_roblox(package, artifact, license_file):
+    write_model(roblox_sdk(package, license_file), artifact)
+
+
+def pack_roblox_plugin(package, artifact, license_file):
+    plugin = script_item(package, "Script", "PlayTokenConnect", "plugin/PlayTokenConnect.server.luau", "RBX10")
+    plugin.append(script_item(package, "ModuleScript", "Connect", "plugin/Connect.luau", "RBX11"))
+    plugin.append(script_item(package, "ModuleScript", "Install", "plugin/Install.luau", "RBX12"))
+    plugin.append(script_item(package, "Script", "PlayTokenAutoStart", "plugin/AutoStart.server.luau", "RBX13", True))
+    plugin.append(script_item(package, "ModuleScript", "PlayTokenConfig", None, "RBX14"))
+    plugin.append(roblox_sdk(package, license_file))
+    write_model(plugin, artifact)
 
 
 def main():
@@ -80,6 +106,10 @@ def main():
     else:
         artifact = output / f"PlayToken{suffix}.rbxmx"
         pack_roblox(package, artifact, license_file)
+        plugin = output / f"PlayTokenPlugin{suffix}.rbxmx"
+        pack_roblox_plugin(package, plugin, license_file)
+        print(artifact)
+        artifact = plugin
     print(artifact)
 
 

@@ -1,7 +1,7 @@
 extends Node
 
 const Transport := preload("http.gd")
-const VERSION := "0.2.0"
+const VERSION := "0.3.0"
 const DEFAULT_API := "https://api.playtoken.io"
 const MAX_BATCH := 50
 const MAX_QUEUE := 500
@@ -15,6 +15,9 @@ const DEFAULT_FLUSH_AT := 20
 const DEFAULT_FLUSH_INTERVAL := 10.0
 const EVENTS := "/v1/sdk/events"
 const CAPTURE_EVENTS := "/v1/sdk/capture/events"
+const SHARED_ORIGIN_HOST_SUFFIXES := ["itch.zone", "hwcdn.net", "itch.io", "ungrounded.net", "newgrounds.com", "gamejolt.net", "gamejolt.com"]
+
+static var _warned_about_shared_origin := false
 
 var _http := Transport.new()
 var _timer: Timer
@@ -27,6 +30,7 @@ var _attempts := DEFAULT_ATTEMPTS
 var _retry_base := 0.5
 var _debug := false
 var _persist := true
+var _shared_origin := false
 var _queue_directory := "user://"
 var _session: Dictionary = {}
 var _capture := ""
@@ -68,7 +72,11 @@ func start(options: Dictionary) -> Dictionary:
 	_attempts = clampi(int(options.get("max_attempts", DEFAULT_ATTEMPTS)), 1, DEFAULT_ATTEMPTS)
 	_retry_base = clampf(float(options.get("retry_base", 0.5)), 0.01, RETRY_CAP)
 	_debug = bool(options.get("debug", false))
-	_persist = bool(options.get("persist_queue", true))
+	_shared_origin = bool(options.get("shared_origin", _detect_shared_origin()))
+	_persist = not _shared_origin and bool(options.get("persist_queue", true))
+	if _shared_origin and not _warned_about_shared_origin:
+		_warned_about_shared_origin = true
+		push_warning("PlayToken: On this shared origin, guest progress lasts only for this page. Link a PlayToken account or email to keep it.")
 	_queue_directory = str(options.get("queue_directory", "user://"))
 	_http.process_mode = Node.PROCESS_MODE_ALWAYS
 	_http.stopping.connect(shutdown)
@@ -79,9 +87,30 @@ func start(options: Dictionary) -> Dictionary:
 	add_child(_timer)
 	_timer.timeout.connect(_background_flush)
 	_timer.start(maxf(0.1, float(options.get("flush_interval", DEFAULT_FLUSH_INTERVAL))))
+	if _shared_origin and _queue_directory == "user://":
+		_migrate_default_storage()
+		if not _session.is_empty():
+			return {"ok": true}
 	if mode == "legacy":
 		return await _guest(_generation)
+	if mode == "linked" and not _shared_origin and _set_session(_read(_session_path()), false):
+		_resume()
 	return {"ok": true}
+
+static func _detect_shared_origin() -> bool:
+	if not OS.has_feature("web"):
+		return false
+	var location := JavaScriptBridge.get_interface("location")
+	if location == null:
+		return false
+	var host := str(location.hostname).to_lower().trim_suffix(".")
+	for suffix: String in SHARED_ORIGIN_HOST_SUFFIXES:
+		if host == suffix or host.ends_with("." + suffix):
+			return true
+	return false
+
+func is_shared_origin() -> bool:
+	return _shared_origin
 
 func player_id() -> String:
 	return _session.get("playerId", "")
@@ -131,8 +160,8 @@ func complete_sign_in() -> Dictionary:
 			_poll_token = ""
 			if not _set_session(response.value, false):
 				return _error("invalid_response")
-			_restore()
-			_background_flush.call_deferred()
+			_save_session()
+			_resume()
 			return {"ok": true, "value": player_id()}
 		if response.code == "authorization_pending":
 			continue
@@ -156,6 +185,7 @@ func sign_out() -> Dictionary:
 		return _error("invalid_session_state")
 	var token: String = _session.get("refreshToken", "")
 	_erase_save()
+	_erase_session()
 	_session.clear()
 	_poll_token = ""
 	_clear_events()
@@ -197,6 +227,8 @@ func stop_test_capture() -> void:
 
 func track(event_name: Variant, properties: Variant = null) -> String:
 	if not _can_track():
+		if _active() and _mode == "linked":
+			_log("dropped an event because no linked player is signed in")
 		return ""
 	if not event_name is String or event_name.is_empty() or event_name.length() > MAX_NAME_LENGTH:
 		_log("dropped an event with an invalid name length")
@@ -245,6 +277,15 @@ func rewards() -> Dictionary:
 func portal_link() -> Dictionary:
 	return await _authed("/v1/sdk/players/handoff", _generation)
 
+func catalog() -> Dictionary:
+	return await _authed("/v1/sdk/points/items", _generation, null, {}, "GET")
+
+func items() -> Dictionary:
+	return await _authed("/v1/sdk/players/me/items", _generation, null, {}, "GET")
+
+func buy_item(item_id: String, idempotency_key: String) -> Dictionary:
+	return await _authed("/v1/sdk/points/purchases", _generation, {"itemId": item_id, "idempotencyKey": idempotency_key})
+
 func spend_points(amount: String, idempotency_key: String, reason := "") -> Dictionary:
 	return await _authed("/v1/sdk/points/spend", _generation, {"amount": amount, "reason": reason, "idempotencyKey": idempotency_key})
 
@@ -290,6 +331,10 @@ func _drain(generation: int) -> Dictionary:
 		var payload := {"events": events}
 		var response: Dictionary
 		var delay := float(delivery.get("retry_at", 0)) - Time.get_ticks_msec() / 1000.0
+		if delay > RETRY_CAP:
+			var deferred: Dictionary = delivery.get("deferred_by", _error("rate_limited", 429)).duplicate()
+			deferred.retry_after = delay
+			return deferred
 		if delay > 0:
 			await _http.wait(delay)
 		if generation != _generation:
@@ -355,10 +400,13 @@ func _refresh_session(generation: int) -> Dictionary:
 	var response := await _send("/v1/sdk/sessions/refresh", generation, {}, {"refreshToken": _session.refreshToken}, {}, "POST", 1)
 	if generation == _generation:
 		if response.ok:
-			if not _set_session(response.value, _mode == "legacy"):
+			if _set_session(response.value, _mode == "legacy"):
+				_save_session()
+			else:
 				response = _error("invalid_response")
 		elif response.status == 401:
 			_save()
+			_erase_session()
 			_session.clear()
 			if _mode == "legacy":
 				response = await _guest(generation)
@@ -428,6 +476,9 @@ func _send(path: String, generation: int, extra: Dictionary, body: Variant, deli
 		var ceiling := minf(RETRY_CAP, _retry_base * pow(2.0, index))
 		var delay := maxf(last.retry_after, randf() * ceiling)
 		delivery.retry_at = Time.get_ticks_msec() / 1000.0 + delay
+		if delay > RETRY_CAP:
+			delivery.deferred_by = last
+			return last
 		if index + 1 < attempts:
 			await _http.wait(delay)
 	return last
@@ -461,6 +512,9 @@ func _save_later() -> void:
 func _save_path() -> String:
 	if not _persist or _mode != "linked" or player_id().is_empty():
 		return ""
+	return _queue_path()
+
+func _queue_path() -> String:
 	return _save_prefix() + player_id().sha256_text() + ".bin"
 
 func _save_prefix() -> String:
@@ -489,23 +543,16 @@ func _save() -> void:
 		saved_batch = _batch
 		saved = saved.slice(batch_count)
 	var bytes := var_to_bytes({"events": saved, "batch": saved_batch})
-	if bytes.size() > MAX_SAVED_BYTES:
-		return
-	var tmp := path + ".tmp"
-	var file := FileAccess.open(tmp, FileAccess.WRITE)
-	if file != null:
-		file.store_buffer(bytes)
-		file.close()
-		DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(path))
+	if bytes.size() <= MAX_SAVED_BYTES:
+		_write(path, bytes)
 
-func _restore() -> void:
+func _resume() -> void:
 	var path := _save_path()
-	if path.is_empty() or not FileAccess.file_exists(path):
-		return
-	var file := FileAccess.open(path, FileAccess.READ)
-	if file == null or file.get_length() > MAX_SAVED_BYTES:
-		return
-	var saved: Variant = bytes_to_var(file.get_buffer(file.get_length()))
+	if not path.is_empty():
+		_restore(_read(path))
+	_background_flush.call_deferred()
+
+func _restore(saved: Variant) -> void:
 	if not saved is Dictionary or not saved.get("events") is Array:
 		return
 	var batch: Variant = saved.get("batch")
@@ -527,12 +574,59 @@ static func _restore_events(saved: Array) -> Array:
 func _erase_save() -> void:
 	var path := _save_path()
 	if not path.is_empty():
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
-		DirAccess.remove_absolute(ProjectSettings.globalize_path(path + ".tmp"))
+		_remove(path)
+
+func _session_path() -> String:
+	return _queue_directory.path_join("playtoken-session-%s.bin" % (_base_url + "|" + _key).sha256_text())
+
+func _migrate_default_storage() -> void:
+	var path := _session_path()
+	var stored: Variant = _read(path)
+	if _mode != "capture" and _set_session(stored, _mode == "legacy"):
+		if _enabled:
+			_restore(_read(_queue_path()))
+			_background_flush.call_deferred()
+	_remove(path)
+	_remove_queue_files()
+
+func _save_session() -> void:
+	if _shared_origin or _mode != "linked" or _session.is_empty() or _closed:
+		return
+	_write(_session_path(), var_to_bytes({
+		"playerId": _session.playerId,
+		"tokens": {"accessToken": _session.accessToken, "refreshToken": _session.refreshToken},
+	}))
+
+func _erase_session() -> void:
+	if _mode == "linked" and not _shared_origin:
+		_remove(_session_path())
+
+static func _read(path: String) -> Variant:
+	if not FileAccess.file_exists(path):
+		return null
+	var file := FileAccess.open(path, FileAccess.READ)
+	if file == null or file.get_length() == 0 or file.get_length() > MAX_SAVED_BYTES:
+		return null
+	return bytes_to_var(file.get_buffer(file.get_length()))
+
+static func _write(path: String, bytes: PackedByteArray) -> void:
+	var tmp := path + ".tmp"
+	var file := FileAccess.open(tmp, FileAccess.WRITE)
+	if file != null:
+		file.store_buffer(bytes)
+		file.close()
+		DirAccess.rename_absolute(ProjectSettings.globalize_path(tmp), ProjectSettings.globalize_path(path))
+
+static func _remove(path: String) -> void:
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path))
+	DirAccess.remove_absolute(ProjectSettings.globalize_path(path + ".tmp"))
 
 func _erase_all_saves() -> void:
 	if not _persist or _mode != "linked":
 		return
+	_remove_queue_files()
+
+func _remove_queue_files() -> void:
 	var prefix := _save_prefix().get_file()
 	for name in DirAccess.get_files_at(_queue_directory):
 		if name.begins_with(prefix):

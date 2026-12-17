@@ -1,4 +1,5 @@
-name: Release SDK
+name: SDK · Engine release
+run-name: Engine SDK · Publish ${{ inputs.tag || github.ref_name }} · ${{ github.event_name }} · @${{ github.actor }}
 
 on:
   push:
@@ -22,32 +23,36 @@ env:
 
 jobs:
   package:
+    name: Package and verify the engine SDK
     if: github.event_name == 'push' || github.ref_name == github.event.repository.default_branch
-    runs-on: ubuntu-24.04
+    runs-on: playtoken-mac
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Check out the requested release tag
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
           fetch-depth: 0
           ref: refs/tags/${{ env.RELEASE_TAG }}
-      - id: pack
+      - name: Check tag ancestry and package the SDK
+        id: pack
         env:
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
         run: |
           git merge-base --is-ancestor HEAD "origin/$DEFAULT_BRANCH"
-          artifact=$(python3 .github/scripts/pack-engine-sdk.py --package . --output .temp/release --tag "$RELEASE_TAG")
-          echo "path=$artifact" >> "$GITHUB_OUTPUT"
+          mkdir -p .temp
+          python3 .github/scripts/pack-engine-sdk.py --package . --output .temp/release --tag "$RELEASE_TAG" > .temp/artifacts
+          echo "path=$(head -n 1 .temp/artifacts)" >> "$GITHUB_OUTPUT"
           cd .temp/release
-          sha256sum "${artifact##*/}" > SHA256SUMS
+          xargs -n 1 basename < ../artifacts | xargs sha256sum > SHA256SUMS
       - name: Open the addon as an Autoload in Godot
         if: endsWith(steps.pack.outputs.path, '.zip')
         env:
           ARTIFACT: ${{ steps.pack.outputs.path }}
         run: |
           mkdir -p .temp/godot .temp/tools
-          curl -fsSL https://github.com/godotengine/godot-builds/releases/download/4.7.1-stable/Godot_v4.7.1-stable_linux.x86_64.zip -o .temp/tools/godot.zip
-          echo "c7ff14fd28472c8d4f193043de30278dcf7e5241a1dcf7566b02e27addaa33ba  .temp/tools/godot.zip" | sha256sum -c -
+          curl -fsSL https://github.com/godotengine/godot-builds/releases/download/4.7.1-stable/Godot_v4.7.1-stable_linux.arm64.zip -o .temp/tools/godot.zip
+          echo "8f527179cd4ae58b402fa265fe817dc505e5b6b14574f309efe57113be562ac1  .temp/tools/godot.zip" | sha256sum -c -
           unzip -q .temp/tools/godot.zip -d .temp/tools
           unzip -q "$ARTIFACT" -d .temp/godot
           cat > .temp/godot/project.godot <<'EOF'
@@ -82,15 +87,16 @@ jobs:
                   return
               quit(0)
           EOF
-          .temp/tools/Godot_v4.7.1-stable_linux.x86_64 --headless --max-fps 30 --path .temp/godot --script res://check.gd
+          docker run --rm --platform linux/arm64 -v "$PWD/.temp:/work" -w /work ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 bash -c \
+            'apt-get update -qq && apt-get install -y -qq --no-install-recommends libfontconfig1 >/dev/null && tools/Godot_v4.7.1-stable_linux.arm64 --headless --max-fps 30 --path godot --script res://check.gd'
       - name: Read and compile the Roblox model in Lune
         if: endsWith(steps.pack.outputs.path, '.rbxmx')
         env:
           ARTIFACT: ${{ steps.pack.outputs.path }}
         run: |
           mkdir -p .temp/tools
-          curl -fsSL https://github.com/lune-org/lune/releases/download/v0.11.2/lune-0.11.2-linux-x86_64.zip -o .temp/tools/lune.zip
-          echo "319d7ffaca3a0c18ce3bea918f05a9c4d92baec66b9dde4b497d528bdead6b7e  .temp/tools/lune.zip" | sha256sum -c -
+          curl -fsSL https://github.com/lune-org/lune/releases/download/v0.11.2/lune-0.11.2-linux-aarch64.zip -o .temp/tools/lune.zip
+          echo "54cddb21812ef229769036b63ddd69ab1fecdc66f72ee1559f5c7874bf2ec33a  .temp/tools/lune.zip" | sha256sum -c -
           unzip -q .temp/tools/lune.zip -d .temp/tools
           cat > .temp/check.luau <<'EOF'
           local fs = require("@lune/fs")
@@ -104,9 +110,20 @@ jobs:
           assert(model.Capture.ClassName == "ModuleScript")
           assert(model.License.ClassName == "StringValue" and #model.License.Value > 0)
           assert(#luau.compile(model.Source) > 0 and #luau.compile(model.Capture.Source) > 0)
+
+          local plugins = roblox.deserializeModel(fs.readFile(assert(process.env.PLUGIN)))
+          local plugin = assert(plugins[1])
+          assert(#plugins == 1 and plugin.Name == "PlayTokenConnect" and plugin.ClassName == "Script")
+          assert(plugin.PlayToken.License.ClassName == "StringValue")
+          for _, part in { plugin, plugin.Connect, plugin.Install, plugin.PlayTokenAutoStart, plugin.PlayTokenConfig, plugin.PlayToken, plugin.PlayToken.Capture } do
+            assert(#luau.compile(part.Source) > 0)
+          end
           EOF
-          .temp/tools/lune run .temp/check.luau
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+          PLUGIN=$(sed -n 2p .temp/artifacts)
+          export PLUGIN
+          docker run --rm --platform linux/arm64 -e ARTIFACT -e PLUGIN -v "$PWD:/work" -w /work ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391 .temp/tools/lune run .temp/check.luau
+      - name: Save the engine package and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with:
           name: engine-sdk
           path: .temp/release/
@@ -114,27 +131,30 @@ jobs:
           if-no-files-found: error
 
   publish:
+    name: Publish the GitHub release
     needs: package
-    runs-on: ubuntu-24.04
+    runs-on: playtoken-mac
     timeout-minutes: 5
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - name: Download the verified engine package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
         with:
           name: engine-sdk
-          path: .temp/release
-      - working-directory: .temp/release
+          path: ${{ runner.temp }}/engine-sdk
+      - name: Verify checksum and publish the release
+        working-directory: ${{ runner.temp }}/engine-sdk
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           sha256sum -c SHA256SUMS
-          artifact=$(awk 'NR == 1 {print $2}' SHA256SUMS)
+          artifacts=$(awk '{print $2}' SHA256SUMS)
           if draft=$(gh release view "$RELEASE_TAG" --json isDraft --jq .isDraft); then
             if [ "$draft" = "false" ]; then exit 0; fi
-            gh release upload "$RELEASE_TAG" "$artifact" SHA256SUMS --clobber
+            gh release upload "$RELEASE_TAG" $artifacts SHA256SUMS --clobber
           else
-            gh release create "$RELEASE_TAG" "$artifact" SHA256SUMS --draft --verify-tag --generate-notes
+            gh release create "$RELEASE_TAG" $artifacts SHA256SUMS --draft --verify-tag --generate-notes
           fi
           gh release edit "$RELEASE_TAG" --draft=false
