@@ -1,8 +1,9 @@
 extends Node
 
 const Transport := preload("http.gd")
-const VERSION := "0.3.0"
+const VERSION := "0.3.1"
 const DEFAULT_API := "https://api.playtoken.io"
+const TEST_KEY_PREFIX := "pt_pk_" + "test_"
 const MAX_BATCH := 50
 const MAX_QUEUE := 500
 const MAX_NAME_LENGTH := 100
@@ -54,7 +55,7 @@ func start(options: Dictionary) -> Dictionary:
 	var key := str(options.get("publishable_key", ""))
 	var mode := str(options.get("mode", "linked"))
 	var url := str(options.get("api_base_url", DEFAULT_API)).strip_edges().trim_suffix("/")
-	if not key.begins_with("pt_pk_") or key.contains("\n") or key.contains("\r") or (mode == "capture" and not key.begins_with("pt_pk_test_")):
+	if not key.begins_with("pt_pk_") or key.contains("\n") or key.contains("\r") or (mode == "capture" and not key.begins_with(TEST_KEY_PREFIX)):
 		return _error("invalid_key")
 	if not mode in ["linked", "capture", "legacy"]:
 		return _error("invalid_mode")

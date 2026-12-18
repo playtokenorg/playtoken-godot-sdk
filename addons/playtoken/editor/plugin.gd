@@ -4,8 +4,11 @@ extends EditorPlugin
 const AUTOLOAD := "PlayTokenAuto"
 
 var dock: Control
+var _export_plugin: EditorExportPlugin
 
 func _enter_tree() -> void:
+	_export_plugin = preload("export_plugin.gd").new()
+	add_export_plugin(_export_plugin)
 	dock = preload("connect_dock.gd").new()
 	dock.name = "PlayToken"
 	add_control_to_dock(DOCK_SLOT_RIGHT_UL, dock)
@@ -23,6 +26,8 @@ func _show_dock() -> void:
 		tabs.current_tab = tabs.get_tab_idx_from_control(child)
 
 func _exit_tree() -> void:
+	remove_export_plugin(_export_plugin)
+	_export_plugin = null
 	remove_control_from_docks(dock)
 	dock.queue_free()
 

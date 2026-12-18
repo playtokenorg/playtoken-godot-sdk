@@ -10,7 +10,17 @@ Use the API origin and channel publishable key supplied for your game. Start wit
 
 ## Connect from the editor
 
-Turn on the addon under **Project > Project Settings > Plugins** and click **Connect PlayToken** in the **PlayToken** dock. Check that your browser shows the same code, pick or create the game and click **Approve**. The dock saves the Test publishable key under **Project Settings > PlayToken** and a one-use capture code in `.godot/playtoken_test_capture`, which never ships in an export. Press Play: the `PlayTokenAuto` autoload starts a test capture, sends `session_start` and forwards `PlayTokenAuto.track` calls, and the dock shows **Connected** when the first event arrives. The `PLAYTOKEN_API_URL` environment variable changes the API address the dock uses.
+Turn on the addon under **Project > Project Settings > Plugins** and click **Connect PlayToken** in the **PlayToken** dock. Check that your browser shows the same code, pick or create the game and click **Approve**. The dock saves a one-use capture code in `.godot/playtoken_test_capture`, which never ships in an export. Press Play: the `PlayTokenAuto` autoload starts a test capture, sends `session_start` and forwards `PlayTokenAuto.track` calls, and the dock shows **Connected** when the first event arrives.
+
+### Choose the server
+
+The dock connects to Production unless you change it. Under **Server** at the bottom of the dock, choose **Staging** for `https://staging-api.playtoken.io` or **Custom** for another address, such as `http://localhost:8080` for a local stack. Custom accepts an `https://` origin or `http://localhost:<port>` and `http://127.0.0.1:<port>`. The choice is saved in **Project Settings > PlayToken**, and Connect uses it. If you change the server after connecting, click **Connect again** to link the project there. The `PLAYTOKEN_API_URL` environment variable overrides the choice for scripted runs.
+
+## Shipping a release export
+
+Connect PlayToken saves the channel's Test key and, when available, its Live key under **Project Settings > PlayToken**. The `PlayTokenAuto` autoload uses the Live key for release exports (**Export With Debug** off) and the Test key for editor runs and debug exports.
+
+The editor plugin warns in the editor Output and headless export log if a connected project has no Live key, the Live setting in `project.godot` contains a Test key, or exported text files contain Test keys. It reports up to five files. A release export without a Live key does not start PlayToken, and the autoload logs `[PlayToken] No Live key is set, so PlayToken did not start`. A debug run with no Test key logs the same warning for the Test key. Check **Studio > Keys**, then click **Connect again** in the PlayToken dock to save the Live key.
 
 ## Capture a gameplay event
 

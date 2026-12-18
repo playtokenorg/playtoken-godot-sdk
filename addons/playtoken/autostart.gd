@@ -2,15 +2,22 @@ extends Node
 
 const Client := preload("playtoken.gd")
 const CAPTURE_FILE := "res://.godot/playtoken_test_capture"
+const TEST_KEY_SETTING := "playtoken/publishable_key"
+const LIVE_KEY_SETTING := "playtoken/live_publishable_key"
 
 var client: Node
 
+static func key_for_build(is_debug: bool) -> String:
+	return str(ProjectSettings.get_setting(TEST_KEY_SETTING if is_debug else LIVE_KEY_SETTING, ""))
+
 func _ready() -> void:
-	var key := str(ProjectSettings.get_setting("playtoken/publishable_key", ""))
+	var is_debug := OS.is_debug_build()
+	var key := key_for_build(is_debug)
 	if key == "":
+		push_warning("[PlayToken] No %s key is set, so PlayToken did not start. Click Connect PlayToken in the PlayToken dock." % ("Test" if is_debug else "Live"))
 		return
 	var code := ""
-	if OS.is_debug_build() and FileAccess.file_exists(CAPTURE_FILE):
+	if is_debug and FileAccess.file_exists(CAPTURE_FILE):
 		code = FileAccess.get_file_as_string(CAPTURE_FILE).strip_edges()
 		DirAccess.remove_absolute(ProjectSettings.globalize_path(CAPTURE_FILE))
 	client = Client.new()
