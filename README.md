@@ -65,6 +65,19 @@ While no player is signed in, `track` drops the event and returns an empty strin
 
 Your game doesn't need a server. A quest pays when the game sends its event. If your game has its own server, you can set a quest in Studio to count only the events that server sends.
 
+### Tell your game server who is playing
+
+Never let your server trust a player ID the game sends, because a changed game can send any ID. Send an access token instead:
+
+```gdscript
+func join_server() -> void:
+	var token := await PlayToken.access_token()
+	if token.ok:
+		send_to_my_server(token.value)
+```
+
+Your server passes it as `accessToken` to `POST /v1/server/players/verify` with its secret key and gets the player's `playerId`. Each call to `access_token()` first checks the session with PlayToken, with the same retries as `rewards()`, and replaces an expired token. Call it each time your server needs a token instead of keeping one. It returns `unauthorized` when no player is signed in and `invalid_session_state` outside `linked` mode. Whoever holds the token can act as that player in this game until it expires, so send it only to your own server over HTTPS and never log it.
+
 ## Options and limits
 
 | Option | Default |

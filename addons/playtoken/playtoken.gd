@@ -1,7 +1,7 @@
 extends Node
 
 const Transport := preload("http.gd")
-const VERSION := "0.4.0"
+const VERSION := "0.4.1"
 const DEFAULT_API := "https://api.playtoken.io"
 const TEST_KEY_PREFIX := "pt_pk_" + "test_"
 const MAX_BATCH := 50
@@ -305,6 +305,14 @@ func rewards() -> Dictionary:
 
 func portal_link() -> Dictionary:
 	return await _authed("/v1/sdk/players/handoff", _generation)
+
+func access_token() -> Dictionary:
+	if _mode != "linked":
+		return _error("invalid_session_state")
+	var checked := await rewards()
+	if checked.ok and _session.is_empty():
+		return _error("invalid_session_state")
+	return {"ok": true, "value": _session.accessToken} if checked.ok else checked
 
 func set_enabled(enabled: bool) -> void:
 	if _enabled == enabled:
