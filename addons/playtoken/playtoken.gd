@@ -1,7 +1,7 @@
 extends Node
 
 const Transport := preload("http.gd")
-const VERSION := "0.3.1"
+const VERSION := "0.4.0"
 const DEFAULT_API := "https://api.playtoken.io"
 const TEST_KEY_PREFIX := "pt_pk_" + "test_"
 const MAX_BATCH := 50
@@ -23,6 +23,7 @@ static var _warned_about_shared_origin := false
 var _http := Transport.new()
 var _timer: Timer
 var _key := ""
+var _storage_scope := ""
 var _base_url := DEFAULT_API
 var _mode := ""
 var _client := ""
@@ -35,6 +36,8 @@ var _shared_origin := false
 var _queue_directory := "user://"
 var _session: Dictionary = {}
 var _capture := ""
+var _pair_code := ""
+var _pair_request_id := ""
 var _poll_token := ""
 var _poll_interval := 0.0
 var _poll_deadline := 0
@@ -68,6 +71,11 @@ func start(options: Dictionary) -> Dictionary:
 	_key = key
 	_mode = mode
 	_base_url = url
+	var game_id := str(options.get("game_id", ""))
+	var environment := "test" if key.begins_with(TEST_KEY_PREFIX) else ("live" if key.begins_with("pt_pk_live_") else "")
+	_storage_scope = key
+	if mode == "linked" and not game_id.is_empty() and not environment.is_empty():
+		_storage_scope = environment + "|" + game_id
 	_client = "godot/%s; platform=%s" % [version, OS.get_name().to_lower()]
 	_flush_at = clampi(int(options.get("flush_at", DEFAULT_FLUSH_AT)), 1, MAX_BATCH)
 	_attempts = clampi(int(options.get("max_attempts", DEFAULT_ATTEMPTS)), 1, DEFAULT_ATTEMPTS)
@@ -94,7 +102,9 @@ func start(options: Dictionary) -> Dictionary:
 			return {"ok": true}
 	if mode == "legacy":
 		return await _guest(_generation)
-	if mode == "linked" and not _shared_origin and _set_session(_read(_session_path()), false):
+	if mode == "linked" and not _shared_origin and _storage_scope != _key:
+		_migrate_linked_storage()
+	if mode == "linked" and not _shared_origin and _set_session(_read(_session_path()), false, false):
 		_resume()
 	return {"ok": true}
 
@@ -186,6 +196,7 @@ func sign_out() -> Dictionary:
 		return _error("invalid_session_state")
 	var token: String = _session.get("refreshToken", "")
 	_erase_save()
+	_erase_legacy_storage()
 	_erase_session()
 	_session.clear()
 	_poll_token = ""
@@ -200,14 +211,22 @@ func sign_out() -> Dictionary:
 		_control = false
 	return response
 
-func start_test_capture(code: String) -> Dictionary:
+func start_test_capture(code: String, request_id: String = "") -> Dictionary:
 	if not _active() or _mode != "capture" or _control or not _capture.is_empty():
 		return _error("invalid_session_state")
 	if code.length() != 16 or not code.is_valid_hex_number(false):
 		return _error("invalid_code")
 	_control = true
 	var generation := _generation
-	var response := await _send("/v1/sdk/capture/pair", generation, {"PlayToken-Key": _key}, {"code": code}, {}, "POST", 1)
+	var pair_id := request_id
+	if pair_id == "":
+		pair_id = _pair_request_id if _pair_code == code else ""
+	if pair_id == "":
+		pair_id = _http.uuid7()
+	_pair_code = code
+	_pair_request_id = pair_id
+	var delivery := {"id": pair_id, "attempts": 0}
+	var response := await _send("/v1/sdk/capture/pair", generation, {"PlayToken-Key": _key}, {"code": code}, delivery)
 	if generation != _generation:
 		return _error("invalid_session_state")
 	_control = false
@@ -218,6 +237,15 @@ func start_test_capture(code: String) -> Dictionary:
 	if _capture.is_empty() or not body.has("runId"):
 		_capture = ""
 		return _error("invalid_response")
+	track("session_start")
+	var flushed: Dictionary = await flush()
+	if flushed.get("ok", false):
+		_pair_code = ""
+		_pair_request_id = ""
+	elif _capture.is_empty() or not _retryable(int(flushed.get("status", 0))):
+		_capture = ""
+		_clear_events()
+		return flushed
 	return {"ok": true, "value": body.runId}
 
 func stop_test_capture() -> void:
@@ -277,18 +305,6 @@ func rewards() -> Dictionary:
 
 func portal_link() -> Dictionary:
 	return await _authed("/v1/sdk/players/handoff", _generation)
-
-func catalog() -> Dictionary:
-	return await _authed("/v1/sdk/points/items", _generation, null, {}, "GET")
-
-func items() -> Dictionary:
-	return await _authed("/v1/sdk/players/me/items", _generation, null, {}, "GET")
-
-func buy_item(item_id: String, idempotency_key: String) -> Dictionary:
-	return await _authed("/v1/sdk/points/purchases", _generation, {"itemId": item_id, "idempotencyKey": idempotency_key})
-
-func spend_points(amount: String, idempotency_key: String, reason := "") -> Dictionary:
-	return await _authed("/v1/sdk/points/spend", _generation, {"amount": amount, "reason": reason, "idempotencyKey": idempotency_key})
 
 func set_enabled(enabled: bool) -> void:
 	if _enabled == enabled:
@@ -375,6 +391,12 @@ func _authed(path: String, generation: int, body: Variant = null, delivery: Dict
 		return _error("disabled")
 	if _session.is_empty():
 		return _error("unauthorized", 401)
+	if _mode == "linked" and _session.key != _key:
+		var rebound := await _refresh_session(generation)
+		if not rebound.ok:
+			return rebound
+		if generation != _generation or _session.is_empty():
+			return _error("invalid_session_state")
 	if delivery.is_empty():
 		delivery = {"id": _http.uuid7(), "attempts": 0}
 	var access: String = _session.accessToken
@@ -398,7 +420,7 @@ func _refresh_session(generation: int) -> Dictionary:
 		return running.result
 	var completion := Transport.Completion.new()
 	_refresh = completion
-	var response := await _send("/v1/sdk/sessions/refresh", generation, {}, {"refreshToken": _session.refreshToken}, {}, "POST", 1)
+	var response := await _send("/v1/sdk/sessions/refresh", generation, {"PlayToken-Key": _key}, {"refreshToken": _session.refreshToken}, {}, "POST", 1)
 	if generation == _generation:
 		if response.ok:
 			if _set_session(response.value, _mode == "legacy"):
@@ -424,7 +446,7 @@ func _guest(generation: int) -> Dictionary:
 		return _error("invalid_response")
 	return response if not response.ok else {"ok": true}
 
-func _set_session(body: Variant, guest: bool) -> bool:
+func _set_session(body: Variant, guest: bool, bind_to_current_key := true) -> bool:
 	if not body is Dictionary or not body.get("tokens") is Dictionary:
 		return false
 	var tokens: Dictionary = body.tokens
@@ -433,7 +455,8 @@ func _set_session(body: Variant, guest: bool) -> bool:
 	var refresh := str(tokens.get("refreshToken", ""))
 	if id.is_empty() or access.is_empty() or refresh.is_empty():
 		return false
-	_session = {"playerId": id, "accessToken": access, "refreshToken": refresh, "isGuest": guest}
+	var bound_key := _key if bind_to_current_key else str(body.get("key", ""))
+	_session = {"playerId": id, "accessToken": access, "refreshToken": refresh, "isGuest": guest, "key": bound_key}
 	return true
 
 func _send(path: String, generation: int, extra: Dictionary, body: Variant, delivery: Dictionary, method := "POST", limit := 0) -> Dictionary:
@@ -515,11 +538,14 @@ func _save_path() -> String:
 		return ""
 	return _queue_path()
 
-func _queue_path() -> String:
-	return _save_prefix() + player_id().sha256_text() + ".bin"
+func _queue_path(scope := "") -> String:
+	return _player_queue_path(scope, player_id())
 
-func _save_prefix() -> String:
-	return _queue_directory.path_join("playtoken-%s-" % (_base_url + "|" + _key).sha256_text())
+func _player_queue_path(scope: String, player: String) -> String:
+	return _save_prefix(scope) + player.sha256_text() + ".bin"
+
+func _save_prefix(scope := "") -> String:
+	return _queue_directory.path_join("playtoken-%s-" % (_base_url + "|" + (_storage_scope if scope.is_empty() else scope)).sha256_text())
 
 func _save() -> void:
 	_save_scheduled = false
@@ -577,30 +603,93 @@ func _erase_save() -> void:
 	if not path.is_empty():
 		_remove(path)
 
-func _session_path() -> String:
-	return _queue_directory.path_join("playtoken-session-%s.bin" % (_base_url + "|" + _key).sha256_text())
+func _session_path(scope := "") -> String:
+	return _queue_directory.path_join("playtoken-session-%s.bin" % (_base_url + "|" + (_storage_scope if scope.is_empty() else scope)).sha256_text())
+
+func _migrate_linked_storage() -> void:
+	var old_prefix := _save_prefix(_key).get_file()
+	for name in DirAccess.get_files_at(_queue_directory):
+		if not name.begins_with(old_prefix) or not name.ends_with(".bin"):
+			continue
+		var to := _save_prefix() + name.substr(old_prefix.length())
+		var destination_exists := FileAccess.file_exists(to)
+		if not _move_saved_file(_queue_directory.path_join(name), to) and not destination_exists:
+			return
+	var old_path := _session_path(_key)
+	if not FileAccess.file_exists(old_path):
+		return
+	var path := _session_path()
+	if FileAccess.file_exists(path):
+		_remove(old_path)
+		return
+	var stored: Variant = _read(old_path)
+	var replacement := PackedByteArray()
+	if stored is Dictionary:
+		stored.key = _key
+		replacement = var_to_bytes(stored)
+	_move_saved_file(old_path, path, replacement)
+
+static func _move_saved_file(from: String, to: String, replacement := PackedByteArray()) -> bool:
+	if not FileAccess.file_exists(from):
+		return false
+	var original := FileAccess.get_file_as_bytes(from)
+	if original.is_empty():
+		return false
+	if FileAccess.file_exists(to):
+		if FileAccess.get_file_as_bytes(to) != original:
+			return false
+	else:
+		var expected := original if replacement.is_empty() else replacement
+		_write(to, expected)
+		if FileAccess.get_file_as_bytes(to) != expected:
+			return false
+	_remove(from)
+	return not FileAccess.file_exists(from)
 
 func _migrate_default_storage() -> void:
 	var path := _session_path()
 	var stored: Variant = _read(path)
-	if _mode != "capture" and _set_session(stored, _mode == "legacy"):
+	var from_key_named := stored == null and _storage_scope != _key
+	if from_key_named:
+		stored = _read(_session_path(_key))
+	if _mode != "capture" and _set_session(stored, _mode == "legacy", from_key_named):
 		if _enabled:
-			_restore(_read(_queue_path()))
+			var saved: Variant = _read(_queue_path())
+			if saved == null and _storage_scope != _key:
+				saved = _read(_queue_path(_key))
+			_restore(saved)
 			_background_flush.call_deferred()
 	_remove(path)
 	_remove_queue_files()
+	if _storage_scope != _key:
+		_remove(_session_path(_key))
+		_remove_queue_files(_key)
 
 func _save_session() -> void:
 	if _shared_origin or _mode != "linked" or _session.is_empty() or _closed:
 		return
 	_write(_session_path(), var_to_bytes({
 		"playerId": _session.playerId,
+		"key": _session.key,
 		"tokens": {"accessToken": _session.accessToken, "refreshToken": _session.refreshToken},
 	}))
 
 func _erase_session() -> void:
 	if _mode == "linked" and not _shared_origin:
 		_remove(_session_path())
+
+func _erase_legacy_storage() -> void:
+	if _shared_origin:
+		return
+	var old_path := _session_path(_key)
+	var old_session: Variant = _read(old_path)
+	if old_session is Dictionary:
+		var old_player := str(old_session.get("playerId", ""))
+		if not old_player.is_empty():
+			_remove(_player_queue_path(_key, old_player))
+	if not player_id().is_empty():
+		_remove(_queue_path(_key))
+	_remove(old_path)
 
 static func _read(path: String) -> Variant:
 	if not FileAccess.file_exists(path):
@@ -626,9 +715,11 @@ func _erase_all_saves() -> void:
 	if not _persist or _mode != "linked":
 		return
 	_remove_queue_files()
+	if _storage_scope != _key:
+		_remove_queue_files(_key)
 
-func _remove_queue_files() -> void:
-	var prefix := _save_prefix().get_file()
+func _remove_queue_files(scope := "") -> void:
+	var prefix := _save_prefix(scope).get_file()
 	for name in DirAccess.get_files_at(_queue_directory):
 		if name.begins_with(prefix):
 			DirAccess.remove_absolute(ProjectSettings.globalize_path(_queue_directory.path_join(name)))

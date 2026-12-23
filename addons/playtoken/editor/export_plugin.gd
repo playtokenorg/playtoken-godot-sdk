@@ -11,10 +11,14 @@ func _get_name() -> String:
 	return "PlayToken"
 
 func _export_begin(_features: PackedStringArray, is_debug: bool, _path: String, _flags: int) -> void:
-	if is_debug:
-		return
-	for warning in release_warnings():
+	var warnings := debug_warnings() if is_debug else release_warnings()
+	for warning in warnings:
 		_warn(warning)
+
+static func debug_warnings() -> PackedStringArray:
+	if Autostart.key_for_build(true).is_empty():
+		return PackedStringArray()
+	return PackedStringArray(["PlayToken: this is a Test build. Players who use it cannot earn real coins. To ship your game, export again and turn off Export With Debug in the save window."])
 
 static func release_warnings(root := "res://") -> PackedStringArray:
 	var warnings := PackedStringArray()
@@ -58,6 +62,5 @@ static func file_key_warning(path: String) -> String:
 static func _test_key_warning(path: String) -> String:
 	return "PlayToken: this release export contains a Test key (%s...) in %s. Players' events would go to Test. Use the Live key from Connect PlayToken." % [Client.TEST_KEY_PREFIX, path]
 
-static func _warn(warning: String) -> void:
-	push_warning(warning)
-	printerr(warning)
+func _warn(warning: String) -> void:
+	get_export_platform().add_message(EditorExportPlatform.EXPORT_MESSAGE_WARNING, "PlayToken", warning.trim_prefix("PlayToken: "))

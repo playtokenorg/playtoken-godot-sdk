@@ -4,6 +4,7 @@ extends VBoxContainer
 const Autostart := preload("../autostart.gd")
 const Servers := preload("servers.gd")
 const CAPTURE_FILE := "res://.godot/playtoken_test_capture"
+const PAIR_REQUEST_FILE := "res://.godot/playtoken_pair_request"
 
 var state := "idle"
 var verification_url := ""
@@ -111,7 +112,7 @@ func _show(next: String, detail := "") -> void:
 	state = next
 	_code.visible = next == "waiting"
 	_link.visible = next in ["waiting", "connected"]
-	button.visible = next in ["idle", "waiting", "ready", "error"]
+	button.visible = next in ["idle", "waiting", "ready", "error", "linked", "connected"]
 	match next:
 		"idle":
 			_title.text = "PlayToken"
@@ -125,10 +126,12 @@ func _show(next: String, detail := "") -> void:
 		"linked":
 			_title.text = "✓ Linked to %s" % detail
 			_body.text = "Press Play ▶ to send a test event. Nothing PlayToken shows up in your game.\n\n" + _release_key_status() + "\n\nWaiting for the first event…"
+			button.text = "Connect again"
 		"connected":
 			_title.text = "✓ Connected"
 			_body.text = "Your game sent its first test event: %s.\n\nSetup is done. Continue in Studio to add quests and rewards." % detail
 			_link.text = "Open Studio"
+			button.text = "Connect again"
 		"ready":
 			_title.text = "PlayToken: %s" % detail
 			var moved := _linked_elsewhere()
@@ -142,7 +145,7 @@ func _show(next: String, detail := "") -> void:
 func _release_key_status() -> String:
 	if Autostart.key_for_build(false).is_empty():
 		return "Release exports will not start PlayToken without a Live key. Check Studio > Keys, then click Connect again in this dock."
-	return "Release exports use the Live key. Debug runs and debug exports use the Test key."
+	return "Play and debug exports use Test. To ship Live, turn off Export With Debug when you export."
 
 func _on_button() -> void:
 	if state == "waiting":
@@ -195,12 +198,16 @@ func _tick() -> void:
 func _save(grant: Dictionary) -> void:
 	ProjectSettings.set_setting(Autostart.TEST_KEY_SETTING, grant.publishableKey)
 	ProjectSettings.set_setting(Autostart.LIVE_KEY_SETTING, grant.get("livePublishableKey", ""))
+	ProjectSettings.set_setting(Autostart.GAME_ID_SETTING, grant.gameId)
 	ProjectSettings.set_setting("playtoken/api_base_url", _api)
 	ProjectSettings.set_setting("playtoken/game", grant.game)
 	ProjectSettings.save()
 	var file := FileAccess.open(CAPTURE_FILE, FileAccess.WRITE)
 	file.store_string(grant.captureCode)
 	file.close()
+	var request := FileAccess.open(PAIR_REQUEST_FILE, FileAccess.WRITE)
+	request.store_string(Crypto.new().generate_random_bytes(16).hex_encode())
+	request.close()
 	studio_url = verification_url.get_slice("/studio/", 0) + "/studio/%s/overview" % grant.gameId
 	_show("linked", grant.game)
 
